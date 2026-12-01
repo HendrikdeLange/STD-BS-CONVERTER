@@ -1,6 +1,7 @@
 import pandas as pd
 import streamlit as st
 import logging
+import os
 
 # Set up logging
 logging.basicConfig(level=logging.ERROR)
@@ -155,6 +156,7 @@ def main():
                 df_new_avbob, df_new_sheet, df_terminations = process_employee_data(avbob_file, new_file, terminate_file)
 
                 # Download processed data
+                os.makedirs("temp", exist_ok=True)  # temp/ is git-ignored, so a fresh clone lacks it
                 output_file_path = "temp/final_output.xlsx"
                 with pd.ExcelWriter(output_file_path, engine='xlsxwriter') as writer:
                     df_new_avbob.to_excel(writer, sheet_name='ACTIVE', index=False)

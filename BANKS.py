@@ -481,9 +481,6 @@ def process_capitec_bank_files(file_list):
     file_list.clear()
 
 
-from pages import AVBOB  # Import your avbob module from the pages directory
-
-
 # Add navigation sidebar
 def main():
 

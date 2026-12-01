@@ -1,0 +1,13 @@
+# Runtime uploads and outputs (bank and staff data — never commit)
+temp/
+*.csv
+*.xlsx
+*.xls
+*.TXT
+*.txt
+!requirements.txt
+
+# Tooling
+__pycache__/
+.idea/
+.venv/
