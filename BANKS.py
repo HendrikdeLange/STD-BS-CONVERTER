@@ -397,7 +397,7 @@ def process_absa_bank_files(file_list, df_masterfile):
     file_list.clear()
 
 
-CAPITEC_COLUMNS = ['Posting Date', 'Original Description', 'Amount']
+CAPITEC_COLUMNS = ['Posting Date', 'Original Description', 'Parent Category', 'Amount']
 
 
 def read_capitec(path):
@@ -425,10 +425,25 @@ def convert_capitec(df):
     df = df[amount.notna()]  # drops blank and summary rows
     amount = amount[amount.notna()]
 
+    # All bank fees are booked as one line at the end of the month
+    is_fee = df['Parent Category'].astype(str).str.strip().eq('Fees')
+    fee_total = -amount[is_fee].sum()
+    last_date = df['Posting Date'].iloc[-1] if len(df) else ''
+    df, amount = df[~is_fee], amount[~is_fee]
+
+    if fee_total:
+        df = pd.concat([df, pd.DataFrame({'Posting Date': [last_date], 'Original Description': ['MONTHLY SERVICE FEE']})],
+                       ignore_index=True)
+        amount = pd.concat([amount, pd.Series([-fee_total])], ignore_index=True)
+        df.index = amount.index
+
     ref = df['Original Description'].fillna('').astype(str).str.strip()
+    raw_date = df['Posting Date'].astype(str).str.strip()
+    # Bank sends 2026-10-05 (ISO); dayfirst only for dd/mm/yyyy, else ISO dates flip day and month
+    date = pd.to_datetime(raw_date, format='ISO8601', errors='coerce').fillna(
+        pd.to_datetime(raw_date, format='%d/%m/%Y', errors='coerce'))
     out = pd.DataFrame({
-        'DATE': pd.to_datetime(df['Posting Date'], dayfirst=True, errors='coerce').dt.strftime('%d/%m/%Y')
-                  .fillna(df['Posting Date'].astype(str)),
+        'DATE': date.dt.strftime('%d/%m/%Y').fillna(raw_date),
         'REFERENCE': ref,
         # Reference looks like "D579 B 31DES24": site code, then activity letter
         'SITE': ref.str.extract(r'(D\d{3})', expand=False).fillna(''),
@@ -436,7 +451,9 @@ def convert_capitec(df):
         'DEBIT': np.where(amount < 0, -amount, 0),
         'CREDIT': np.where(amount > 0, amount, 0),
     })
-    wages = (out['DEBIT'] > 0) & (out['SITE'] != '')
+    wages = out['DEBIT'] > 0
+    if fee_total:
+        wages.iloc[-1] = False  # the fee line keeps its own name
     out.loc[wages, 'REFERENCE'] = "EFT WAGES " + out.loc[wages, 'REFERENCE']
     return out.reset_index(drop=True)
 
