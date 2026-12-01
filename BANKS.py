@@ -400,6 +400,17 @@ def process_absa_bank_files(file_list, df_masterfile):
 CAPITEC_COLUMNS = ['Posting Date', 'Original Description', 'Amount']
 
 
+def read_capitec(path):
+    """Read the bank's CSV export (Excel also accepted), starting at the header row."""
+    if path.lower().endswith(('.xlsx', '.xls')):
+        return pd.read_excel(path, dtype={'Original Description': str})
+    with open(path, encoding='utf-8-sig', errors='replace') as f:
+        # Skip any account-summary lines the bank puts above the headers
+        skip = next((i for i, line in enumerate(f) if 'Posting Date' in line), 0)
+    return pd.read_csv(path, skiprows=skip, dtype={'Original Description': str},
+                       encoding='utf-8-sig', encoding_errors='replace')
+
+
 def convert_capitec(df):
     """Capitec/Mercantile export (Nr | Account | Posting Date | ... | Amount | Balance) -> converter layout."""
     df.columns = df.columns.astype(str).str.strip()
@@ -433,7 +444,7 @@ def convert_capitec(df):
 def process_capitec_bank_files(file_list):
     for file in file_list:
         try:
-            df_capitec = convert_capitec(pd.read_excel(file, dtype={'Original Description': str}))
+            df_capitec = convert_capitec(read_capitec(file))
         except Exception as e:
             st.error(f"Error processing file {file}: {e}")
             continue
@@ -540,7 +551,7 @@ def main():
             if file_list:
                 process_capitec_bank_files(file_list)  # No need to check master file for CAPITEC
             else:
-                st.error("Please upload the Capitec/Mercantile Excel export before processing.")
+                st.error("Please upload the Capitec/Mercantile CSV export before processing.")
 
 
 if __name__ == "__main__":
