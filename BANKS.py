@@ -1,6 +1,7 @@
 
 import streamlit as st
 import pandas as pd
+import csv
 import io
 import os
 import numpy as np
@@ -451,6 +452,11 @@ def convert_capitec(df):
         'DEBIT': np.where(amount < 0, -amount, 0),
         'CREDIT': np.where(amount > 0, amount, 0),
     })
+    # A reference without the letter (e.g. "SEEL D647 31OCT2026") takes the activity its site has elsewhere
+    known = out[out['ACTIVITY'] != ''].drop_duplicates('SITE').set_index('SITE')['ACTIVITY']
+    gap = (out['ACTIVITY'] == '') & (out['SITE'] != '')
+    out.loc[gap, 'ACTIVITY'] = out.loc[gap, 'SITE'].map(known).fillna('')
+
     wages = out['DEBIT'] > 0
     if fee_total:
         wages.iloc[-1] = False  # the fee line keeps its own name
@@ -458,21 +464,81 @@ def convert_capitec(df):
     return out.reset_index(drop=True)
 
 
-def process_capitec_bank_files(file_list):
+# Journal import layout, copied from "Mercantile Oct 2026.csv"
+JOURNAL_ORG_ID = '1'
+JOURNAL_USER_ID = '368'
+BANK_LEDGER = '171330'
+SITE_LEDGER = '532020'
+# (text in reference, ledger code, division, VAT) — first match wins
+LEDGER_RULES = [
+    ('MONTHLY SERVICE FEE', '720070', '7', '0'),
+    ('HEAD CORR', '750010', '7', 'Z'),
+    ('PIET', '123501', '', 'Z'),
+    ('RUWACON', '380000', '', 'Z'),
+]
+MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
+
+
+def _num(x):
+    return f"{x:.2f}".rstrip('0').rstrip('.')  # 5366.50 -> 5366.5, 3000000.00 -> 3000000
+
+
+def capitec_journal(out, first_ref, created):
+    """Converter output -> journal CSV text: one line per transaction, then the bank (171330) side."""
+    month = pd.to_datetime(out['DATE'], format='%d/%m/%Y', errors='coerce').max()
+    if pd.isna(month):
+        raise ValueError("No valid dates in the statement.")
+    period = (month.month - 3) % 12 + 1          # financial year starts in March
+    year = month.year + 1 if month.month >= 3 else month.year
+
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator='\n')
+    pad = lambda row: row + [''] * (20 - len(row))
+    w.writerow(pad(['Journal']))
+    w.writerow(pad(['T', 'Org ID', 'User ID', 'Date', 'Currency', 'Post to Period', 'Year', 'Exchange Rate',
+                    'Header Information', 'Journal Type', 'Is Fixed Asset Journal',
+                    'Default Fixed Asset Transaction Type']))
+    w.writerow(['T', 'Receiving Org ID', 'Date', 'Ledger Code', 'Trans Ref', 'Description', 'Contract Code',
+                'Activity', 'Division ID', 'C/D/S Code', 'Plant No', 'VAT', 'WHT', 'Debit', 'Credit', 'Age',
+                'Sub Type', 'Fixed Asset Transaction Type', 'Asset Number', 'Classification ID'])
+    w.writerow(pad(['H', JOURNAL_ORG_ID, JOURNAL_USER_ID, created.strftime('%d/%m/%Y'), 'ZAR', str(period),
+                    str(year), '1', f"MERCANTILE {MONTHS[month.month - 1]} {month.year}", '', '0']))
+
+    unmatched = []
+    refs = range(first_ref, first_ref + len(out))
+    for ref_no, r in zip(refs, out.itertuples()):
+        rule = next((rule for rule in LEDGER_RULES if rule[0] in r.REFERENCE), None)
+        if rule:
+            ledger, contract, activity, division, vat = rule[1], '', '', rule[2], rule[3]
+        elif r.SITE:
+            ledger, contract, activity, division, vat = SITE_LEDGER, r.SITE, r.ACTIVITY, '', 'Z'
+        else:
+            ledger, contract, activity, division, vat = '', '', '', '', 'Z'
+            unmatched.append(r.REFERENCE)
+        w.writerow(pad(['D', JOURNAL_ORG_ID, r.DATE, ledger, ref_no, r.REFERENCE, contract, activity, division,
+                        '', '', vat, '', _num(r.DEBIT), _num(r.CREDIT), '0']))
+    for ref_no, r in zip(refs, out.itertuples()):
+        w.writerow(pad(['D', JOURNAL_ORG_ID, r.DATE, BANK_LEDGER, ref_no, r.REFERENCE, '', '', '', '', '', 'Z', '',
+                        _num(r.CREDIT), _num(r.DEBIT), '0']))
+    return buf.getvalue(), unmatched, f"Mercantile {MONTHS[month.month - 1].title()} {month.year}.csv"
+
+
+def process_capitec_bank_files(file_list, first_ref):
     for file in file_list:
         try:
-            df_capitec = convert_capitec(read_capitec(file))
+            journal, unmatched, name = capitec_journal(convert_capitec(read_capitec(file)), first_ref,
+                                                       pd.Timestamp.today())
         except Exception as e:
             st.error(f"Error processing file {file}: {e}")
             continue
 
-        buf = io.BytesIO()
-        df_capitec.to_excel(buf, index=False)
+        if unmatched:
+            st.warning("No ledger code for these lines — fill it in before importing:\n\n- " + "\n- ".join(unmatched))
         st.download_button(
-            label="Download CAPITEC Bank Processed File",
-            data=buf.getvalue(),
-            file_name="final_output_CAPITEC.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            label="Download Mercantile Journal",
+            data=journal.encode('utf-8'),
+            file_name=name,
+            mime="text/csv"
         )
 
     # Clear the file list after processing all files
@@ -550,6 +616,9 @@ def main():
             except Exception as e:
                 st.error(f"Failed to load the master file: {e}")
 
+    if bank_type == cpt_bank:
+        first_ref = st.number_input("First Trans Ref (last month's last ref + 1)", min_value=1, value=7301, step=1)
+
     # 'Go' button to process files
     if st.button("Go"):
         if bank_type == std_bank:
@@ -566,7 +635,7 @@ def main():
                 st.error("Please upload the correct files before processing.")
         elif bank_type == cpt_bank:
             if file_list:
-                process_capitec_bank_files(file_list)  # No need to check master file for CAPITEC
+                process_capitec_bank_files(file_list, int(first_ref))
             else:
                 st.error("Please upload the Capitec/Mercantile CSV export before processing.")
 
