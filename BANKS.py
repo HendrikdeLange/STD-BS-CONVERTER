@@ -504,7 +504,6 @@ def capitec_journal(out, first_ref, created):
     w.writerow(pad(['H', JOURNAL_ORG_ID, JOURNAL_USER_ID, created.strftime('%d/%m/%Y'), 'ZAR', str(period),
                     str(year), '1', f"MERCANTILE {MONTHS[month.month - 1]} {month.year}", '', '0']))
 
-    unmatched = []
     refs = range(first_ref, first_ref + len(out))
     for ref_no, r in zip(refs, out.itertuples()):
         rule = next((rule for rule in LEDGER_RULES if rule[0] in r.REFERENCE), None)
@@ -512,28 +511,25 @@ def capitec_journal(out, first_ref, created):
             ledger, contract, activity, division, vat = rule[1], '', '', rule[2], rule[3]
         elif r.SITE:
             ledger, contract, activity, division, vat = SITE_LEDGER, r.SITE, r.ACTIVITY, '', 'Z'
-        else:
+        else:  # no match: GL code left blank
             ledger, contract, activity, division, vat = '', '', '', '', 'Z'
-            unmatched.append(r.REFERENCE)
         w.writerow(pad(['D', JOURNAL_ORG_ID, r.DATE, ledger, ref_no, r.REFERENCE, contract, activity, division,
                         '', '', vat, '', _num(r.DEBIT), _num(r.CREDIT), '0']))
     for ref_no, r in zip(refs, out.itertuples()):
         w.writerow(pad(['D', JOURNAL_ORG_ID, r.DATE, BANK_LEDGER, ref_no, r.REFERENCE, '', '', '', '', '', 'Z', '',
                         _num(r.CREDIT), _num(r.DEBIT), '0']))
-    return buf.getvalue(), unmatched, f"Mercantile {MONTHS[month.month - 1].title()} {month.year}.csv"
+    return buf.getvalue(), f"Mercantile {MONTHS[month.month - 1].title()} {month.year}.csv"
 
 
 def process_capitec_bank_files(file_list, first_ref):
     for file in file_list:
         try:
-            journal, unmatched, name = capitec_journal(convert_capitec(read_capitec(file)), first_ref,
+            journal, name = capitec_journal(convert_capitec(read_capitec(file)), first_ref,
                                                        pd.Timestamp.today())
         except Exception as e:
             st.error(f"Error processing file {file}: {e}")
             continue
 
-        if unmatched:
-            st.warning("No ledger code for these lines — fill it in before importing:\n\n- " + "\n- ".join(unmatched))
         st.download_button(
             label="Download Mercantile Journal",
             data=journal.encode('utf-8'),
