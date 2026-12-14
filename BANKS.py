@@ -466,7 +466,7 @@ def convert_capitec(df):
 
 # Journal import layout, copied from "Mercantile Oct 2026.csv"
 JOURNAL_ORG_ID = '1'
-JOURNAL_USER_ID = '368'
+JOURNAL_USER_ID = '349'
 BANK_LEDGER = '171330'
 SITE_LEDGER = '532020'
 # (text in reference, ledger code, division, VAT) — first match wins
